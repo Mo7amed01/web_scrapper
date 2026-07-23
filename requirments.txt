@@ -1,0 +1,2 @@
+beautifulsoup == 4.14.3
+requests == 2.32.5
