@@ -1,13 +1,13 @@
 import requests
+import json
 from bs4 import BeautifulSoup
-
 
 def main():
     resp = requests.get("https://fastapi.tiangolo.com/sitemap.xml")
     soup = BeautifulSoup(resp.text, "html.parser")
 
     all_urls = [loc.text for loc in soup.find_all("loc")]
-    tutorial_urls = [u for u in all_urls if "/tutorial/" in u]
+    tutorial_urls = [u for u in all_urls if "/tutorial/" in u or "/advanced/" in u]
     content = []
     print(len(tutorial_urls))
     for u in sorted(tutorial_urls):
@@ -20,7 +20,8 @@ def main():
             ,"text":text
             , "source_url":u})
     
-    print(content)
+    with open("tutorial_chunks.json", "w") as f:
+        json.dump(content, f, indent=2)
 
 def extract_sections(soup, heading_tags=("h1", "h2", "h3")):
     sections = []
@@ -53,3 +54,4 @@ def extract_content_text(elements):
 
 if __name__ == "__main__":
     main()
+
