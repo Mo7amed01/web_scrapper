@@ -1,57 +1,78 @@
-import requests
+"""Scrape the FastAPI tutorial and advanced guides into structured JSON."""
 import json
+import re
+import time
+from urllib.parse import urlparse
+
+import requests
 from bs4 import BeautifulSoup
 
-def main():
-    resp = requests.get("https://fastapi.tiangolo.com/sitemap.xml")
-    soup = BeautifulSoup(resp.text, "html.parser")
+SITEMAP = "https://fastapi.tiangolo.com/sitemap.xml"
+OUTPUT = "tutorial_chunks.json"
+HEADINGS = ("h1", "h2", "h3")
+ENGLISH_DOCS = re.compile(r"^/(tutorial|advanced)/")
 
-    all_urls = [loc.text for loc in soup.find_all("loc")]
-    tutorial_urls = [u for u in all_urls if "/tutorial/" in u or "/advanced/" in u]
-    content = []
-    print(len(tutorial_urls))
-    for u in sorted(tutorial_urls):
-        r = requests.get(u)
-        soup = BeautifulSoup(r.text, "html.parser")
-        sections = extract_sections(soup)
-        for s in sections:
-            text = extract_content_text(s['content_elements'])
-            content.append({"heading":s["heading"]
-            ,"text":text
-            , "source_url":u})
-    
-    with open("tutorial_chunks.json", "w") as f:
-        json.dump(content, f, indent=2)
 
-def extract_sections(soup, heading_tags=("h1", "h2", "h3")):
+def fetch(session, url):
+    response = session.get(url, timeout=30)
+    response.raise_for_status()
+    response.encoding = "utf-8"
+    return response.text
+
+
+def select_urls(sitemap_xml):
+    """Keep English tutorial and advanced pages only."""
+    soup = BeautifulSoup(sitemap_xml, "html.parser")
+    urls = (loc.get_text(strip=True) for loc in soup.find_all("loc"))
+    return sorted(u for u in urls if ENGLISH_DOCS.match(urlparse(u).path))
+
+
+def extract_sections(soup):
+    """Return each heading with the elements that follow it."""
     sections = []
-    headers = soup.find_all(heading_tags)
-    
-    for header in headers:
-        content_parts = []
+    for header in soup.find_all(HEADINGS):
+        elements = []
         for sibling in header.find_next_siblings():
-            # stop when we hit the next heading
-            if sibling.name in heading_tags:
+            if sibling.name in HEADINGS:
                 break
-            content_parts.append(sibling)
-        
-        sections.append({
-            "heading": header.get_text(strip=True),
-            "content_elements": content_parts,  # raw tags, not yet text
-        })
-    
+            elements.append(sibling)
+        heading = header.get_text(strip=True).rstrip("¶")
+        sections.append({"heading": heading, "elements": elements})
     return sections
 
-def extract_content_text(elements):
+
+def extract_text(elements):
+    """Join element text, fencing code blocks."""
     parts = []
-    for el in elements:
-        if el.name == "pre":
-            code = el.get_text()
-            parts.append(f"\n```\n{code}\n```\n")
-        else:
-            parts.append(el.get_text())  # ← this line is essential — must call .get_text()
+    for element in elements:
+        text = element.get_text()
+        parts.append(f"\n```\n{text}\n```\n" if element.name == "pre" else text)
     return "\n".join(parts)
+
+
+def main():
+    chunks = []
+    with requests.Session() as session:
+        urls = select_urls(fetch(session, SITEMAP))
+        print(f"Found {len(urls)} pages")
+        for url in urls:
+            try:
+                soup = BeautifulSoup(fetch(session, url), "html.parser")
+            except requests.RequestException as error:
+                print(f"Skipped {url}: {error}")
+                continue
+            for section in extract_sections(soup):
+                chunks.append({
+                    "heading": section["heading"],
+                    "text": extract_text(section["elements"]),
+                    "source_url": url,
+                })
+            time.sleep(0.5)
+
+    with open(OUTPUT, "w", encoding="utf-8") as file:
+        json.dump(chunks, file, indent=2, ensure_ascii=False)
+    print(f"Saved {len(chunks)} sections to {OUTPUT}")
+
 
 if __name__ == "__main__":
     main()
-
